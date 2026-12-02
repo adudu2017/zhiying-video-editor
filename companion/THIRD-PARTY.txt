@@ -1,0 +1,17 @@
+This package includes third-party runtimes and models. Original license files
+are preserved under runtime/, Python distribution *.dist-info/licenses and
+data/editor-models/sensevoice-small-int8/.
+
+Runtime versions: see RUNTIME-MANIFEST.json.
+Python: Python Software Foundation license (runtime/LICENSE.txt).
+FFmpeg: native binary supplied by imageio-ffmpeg 0.6.0; see its binaries/README.md,
+the binary's -L and -buildconf output, and https://ffmpeg.org/legal.html.
+FFmpeg/libx264 redistribution must follow the licenses of this exact build.
+SenseVoice ONNX model, VAD and tokens: provenance and checksums in SOURCE.json;
+SenseVoice code license and FunASR model license are separate files in the model
+directory. They are not replaced by the application's license.
+Sherpa-ONNX and the remaining libraries retain their packaged license notices.
+Installer built with Inno Setup: https://jrsoftware.org/ .
+
+No customer media, databases, authorization secrets, cloud credentials, or
+optional Whisper / Torch / CUDA runtime is included in this installer.

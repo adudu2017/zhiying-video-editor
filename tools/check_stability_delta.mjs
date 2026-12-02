@@ -1,0 +1,54 @@
+import {execFileSync,spawnSync} from 'node:child_process';
+import {readFile,writeFile,mkdir,cp,readdir} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+const root=process.cwd(),out=path.resolve('output/stability-delta-qa');
+const patch=path.join(out,'extracted-final/zhiying-stability-delta-1.1.2'),script=path.join(patch,'apply.ps1');
+const manifest=JSON.parse(await readFile(path.join(patch,'manifest.json'),'utf8'));
+const installed=JSON.parse((await readFile('output/release11/installer.json','utf8')).replace(/^\uFEFF/,''));
+const client=installed.app,portal=path.join(out,'portal space');
+const baseline=path.resolve('output/delivery/web-local-5187-20261126-193639/_stage/zhiying-web-local-5187');
+const ps=(file,args=[])=>spawnSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',file,...args],{encoding:'utf8',windowsHide:true,timeout:60000});
+const must=r=>assert.equal(r.status,0,r.stdout+'\n'+r.stderr);
+const digest=b=>createHash('sha256').update(b).digest('hex');
+const initialFiles=new Map();
+const snapshot=async(mode,target)=>{for(const f of manifest.files.filter(f=>f.modes.includes(mode))){initialFiles.set(mode+f.path,await readFile(path.join(target,f.path)).then(digest).catch(e=>{if(e.code==='ENOENT')return null;throw e}));}};
+const checkFiles=async(mode,target,after)=>{for(const f of manifest.files.filter(f=>f.modes.includes(mode))){const expected=after?f.sha256:initialFiles.get(mode+f.path);if(expected)assert.equal(digest(await readFile(path.join(target,f.path))),expected,f.path);else await assert.rejects(readFile(path.join(target,f.path)),{code:'ENOENT'});}};
+await mkdir(out,{recursive:true});await cp(baseline,portal,{recursive:true,filter:src=>!src.includes(path.sep+'downloads')});
+await mkdir(path.join(portal,'data'),{recursive:true});await writeFile(path.join(portal,'data/keep.txt'),'portal data');
+await writeFile(path.join(installed.workspace,'keep-delta.txt'),'client data');
+const config=await readFile(path.join(portal,'deploy.json')),workspace=await readFile(path.join(client,'workspace-path.txt'));
+const models=path.join(client,'data/editor-models/sensevoice-small-int8');
+const model=(await readdir(models)).find(f=>f.endsWith('.onnx'));
+const modelBefore=digest(await readFile(path.join(models,model)));
+await snapshot('Client',client);await snapshot('Portal',portal);
+let clientBackup,portalBackup;
+try{
+ // A valid target is checked before any service is stopped or files changed.
+ must(ps(script,['-Mode','Client','-TargetRoot',client,'-CheckOnly']));
+ const file=path.join(client,'editor/companion_version.py'),original=await readFile(file);
+ await writeFile(file,"VERSION = '1.0.0'\n");const bad=ps(script,['-Mode','Client','-TargetRoot',client,'-CheckOnly']);assert.notEqual(bad.status,0);assert.match(bad.stderr,/Unsupported version/);await writeFile(file,original);
+ const launcher=path.join(client,'companion/launch.py'),python=path.join(client,'runtime/python.exe');
+ execFileSync(python,[launcher,'--background'],{windowsHide:true,stdio:'ignore'});
+ const clientApplied=ps(script,['-Mode','Client','-TargetRoot',client]);must(clientApplied);
+ assert.equal((await(await fetch('http://127.0.0.1:17877/agent/health')).json()).version,'1.1.2');
+ await checkFiles('Client',client,true);clientBackup=path.join(client,'.stability-patch-backups',path.win32.basename(clientApplied.stdout.match(/PATCH_COMPLETE\. Backup: (.+)/)[1].trim()));
+ assert.deepEqual(await readFile(path.join(client,'workspace-path.txt')),workspace);assert.equal(await readFile(path.join(installed.workspace,'keep-delta.txt'),'utf8'),'client data');assert.equal(digest(await readFile(path.join(models,model))),modelBefore);
+ const portalApplied=ps(script,['-Mode','Portal','-TargetRoot',portal]);must(portalApplied);await checkFiles('Portal',portal,true);
+ portalBackup=portalApplied.stdout.match(/PATCH_COMPLETE\. Backup: (.+)/)[1].trim();
+ execFileSync('powershell.exe',['-NoProfile','-File',path.join(portal,'start-packaged.ps1')],{windowsHide:true,stdio:'ignore'});
+ assert.equal((await(await fetch('http://localhost:5187/healthz')).json()).version,'1.1.2');
+ const html=await(await fetch('http://localhost:5187/')).text();assert.equal(html,await readFile(path.join(patch,'payload/editor/web-dist/index.html'),'utf8'));
+ const busy=ps(script,['-Mode','Portal','-TargetRoot',portal]);assert.notEqual(busy.status,0);assert.match(busy.stderr,/Stop this portal/);
+ execFileSync('powershell.exe',['-NoProfile','-File',path.join(portal,'stop.ps1')],{windowsHide:true,stdio:'ignore'});
+ must(ps(script,['-Mode','Portal','-TargetRoot',portal,'-RollbackBackup',portalBackup]));await checkFiles('Portal',portal,false);
+ assert.deepEqual(await readFile(path.join(portal,'deploy.json')),config);assert.equal(await readFile(path.join(portal,'data/keep.txt'),'utf8'),'portal data');
+ must(ps(script,['-Mode','Client','-TargetRoot',client,'-RollbackBackup',clientBackup]));await checkFiles('Client',client,false);
+ assert.equal((await(await fetch('http://127.0.0.1:17877/agent/health')).json()).version,'1.1.0');
+ assert.deepEqual(await readFile(path.join(client,'workspace-path.txt')),workspace);assert.equal(digest(await readFile(path.join(models,model))),modelBefore);
+ await writeFile('output/delivery/stability-1.1.2-20261127/patch-verification.json',JSON.stringify({status:'passed',checks:['extract final ZIP and check payload hashes','client preflight and reject incompatible version','stop idle isolated client, apply delta, restart at 1.1.2','preserve workspace selection, data sentinel and model hash','portal update and startup on 5187 with new web build','reject portal update while listening','portal rollback restores all original files and preserves data/config','client rollback restarts 1.1.0 and preserves model/workspace']},null,2));
+ console.log('STABILITY_DELTA_APPLY_ROLLBACK_PASSED');
+}finally{
+ execFileSync(path.join(client,'runtime/python.exe'),[path.join(client,'companion/launch.py'),'--stop-if-idle'],{windowsHide:true,stdio:'ignore'});
+}

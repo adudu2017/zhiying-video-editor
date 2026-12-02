@@ -1,0 +1,3 @@
+Mode: built-in image_gen (transparent_background=true)
+Generated: 2026-11-25
+Use case: logo-brand. Asset type: production application icon for 知映, an enterprise training video and audio editing platform. Create one distinctive minimalist geometric mark combining a folded open-book shape and a right-pointing play triangle using negative space. Flat vector-like crisp edges, confident simple silhouette legible at 32px. Indigo purple #5654df with a restrained periwinkle accent, matching a clean light software UI. Square composition, centered mark fills 85 percent of canvas with balanced padding. Transparent background. No letters, no words, no mockup, no shadows, no 3D, no extra symbols. Deliver a single finished icon.

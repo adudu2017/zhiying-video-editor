@@ -1,0 +1,3 @@
+# Portal only: no FFmpeg, ONNX, SenseVoice, NumPy, or GPU dependencies.
+fastapi==0.115.12
+uvicorn==0.34.3

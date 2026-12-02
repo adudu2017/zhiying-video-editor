@@ -1,0 +1,2 @@
+imageio-ffmpeg==0.6.0
+# pytest and httpx are included in the repository root requirements.txt.

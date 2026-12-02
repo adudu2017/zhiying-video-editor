@@ -1,0 +1,3 @@
+const sidebar=document.querySelector('#sidebar');
+function addEntry(){const nav=sidebar.querySelector('nav');if(!nav)return;for(const [id,port,label,icon] of [['proctor',5174,'AI 考试监考','◈'],['remote',5175,'远程双画面监考','◎'],['editor',5177,'视频剪辑工作台','✂']]){if(nav.querySelector(`[data-${id}]`))continue;const a=document.createElement('a');a.href=`http://127.0.0.1:${port}/`;a.className='nav-item';a.dataset[id]='true';a.title=a.ariaLabel=label;a.innerHTML=`<span aria-hidden="true">${icon}</span><span>${label}</span><span class="nav-new">本地</span>`;nav.prepend(a);}}
+new MutationObserver(addEntry).observe(sidebar,{childList:true,subtree:true});addEntry();

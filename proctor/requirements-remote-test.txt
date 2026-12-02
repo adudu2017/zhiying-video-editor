@@ -1,0 +1,2 @@
+aiortc==1.14.0
+# Also install requirements-remote.txt and pytest/httpx from root requirements.

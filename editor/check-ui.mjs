@@ -1,0 +1,67 @@
+import { editorPython } from "./python.mjs";
+import {JSDOM} from 'jsdom';
+import {readFile,mkdtemp} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:net';
+import assert from 'node:assert/strict';
+import * as core from './static/core.js';
+
+const socket=createServer();await new Promise(r=>socket.listen(0,'127.0.0.1',r));const port=socket.address().port;await new Promise(r=>socket.close(r));
+const data=await mkdtemp(path.join(tmpdir(),'zhiying-editor-ui-'));
+const proc=spawn(editorPython(),['-m','uvicorn','editor.server:app','--host','127.0.0.1','--port',String(port)],{env:{...process.env,EDITOR_DATA:data,APP_DATA:path.join(data,'platform')},stdio:'pipe',windowsHide:true});
+let logs='';proc.stderr.on('data',b=>logs+=b);const base=`http://127.0.0.1:${port}`;
+const wait=async(fn,label,limit=200)=>{for(let i=0;i<limit;i++){if(await fn())return;await new Promise(r=>setTimeout(r,50));}throw Error('Timeout: '+label+'\n'+logs.slice(-2000));};
+let dom;
+try{
+ await wait(async()=>{try{return (await fetch(base+'/healthz')).ok;}catch{return false;}},'startup');
+ const config=await (await fetch(base+'/api/config')).json();
+ const api=async(url,body)=>{const r=await fetch(base+'/api'+url,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Editor-Token':config.token},body:body?JSON.stringify(body):undefined});assert.ok(r.ok,await r.clone().text());return r.json();};
+ const task=await api('/jobs',{kind:'demo'});await wait(async()=>{const j=(await api('/jobs')).find(j=>j.id===task.id);if(j.status==='failed')throw Error(j.error);return j.status==='done';},'demo');
+ dom=new JSDOM(await readFile('editor/static/index.html','utf8'),{url:base,runScripts:'outside-only'});const w=dom.window,d=w.document,errors=[];
+ w.addEventListener('error',e=>errors.push(String(e.error)));w.fetch=(url,opt)=>fetch(new URL(url,base),opt);
+ w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
+ for(const method of ['pause','load'])w.HTMLMediaElement.prototype[method]=function(){};
+ w.HTMLMediaElement.prototype.play=async function(){};
+ Object.assign(w,core);w.HTMLCanvasElement.prototype.getContext=()=>null;
+ const code=(await readFile('editor/static/app.js','utf8')).replace(/^import .*?;\s*/gm,'').replace('init().catch(e=>toast','window.ready=init().catch(e=>toast');
+ w.eval(code);await w.ready;
+ const click=s=>{const el=d.querySelector(s);assert.ok(el,s);el.click();};
+ const set=(id,value)=>{const el=d.getElementById(id);if(el.type==='checkbox')el.checked=value;else el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}));};
+ assert.equal(d.querySelectorAll('.asset-card').length,2);
+ for(const tab of ['ai','captions','assets']){click(`[data-tab="${tab}"]`);assert.equal(d.getElementById('tab-'+tab).hidden,false);}
+ click('[data-add]');assert.equal(d.querySelectorAll('.clip').length,1);assert.equal(d.querySelectorAll('.caption').length,2);
+ set('clip-start','1');set('clip-end','10');set('clip-speed','1.5');assert.equal(d.getElementById('total-duration').textContent,'00:06');
+ click('#sync-captions');assert.equal(d.querySelectorAll('.caption').length,2);
+ let text=d.querySelector('[data-caption="0"][data-key="text"]');text.value='已校正的字幕';text.dispatchEvent(new w.Event('change',{bubbles:true}));
+ set('clip-speed','2');assert.match(d.getElementById('caption-list').textContent,/已校正的字幕/);
+ click('#undo');assert.equal(d.getElementById('total-duration').textContent,'00:06');click('#redo');assert.equal(d.getElementById('total-duration').textContent,'00:04');
+ d.getElementById('player').currentTime=4;click('#split');assert.equal(d.querySelectorAll('.clip').length,2);
+ click('#move-right');click('#duplicate');assert.equal(d.querySelectorAll('.clip').length,3);
+ click('#remove-clip');assert.equal(d.querySelectorAll('.clip').length,2);
+ click('[data-music]');assert.match(d.getElementById('music-name').textContent,/示例/);
+ click('[data-pip]');assert.equal(d.querySelectorAll('.overlay-row').length,1);
+ click('[data-remove-overlay]');assert.equal(d.querySelectorAll('.overlay-row').length,0);
+ click('#zoom-preset');assert.equal(d.querySelectorAll('#key-list .key-row').length,3);click('#lock-clip');assert.equal(d.getElementById('split').disabled,true);click('#lock-clip');assert.equal(d.getElementById('split').disabled,false);
+ set('project-name','DOM 集成验收项目');set('title','真实字幕预览');set('watermark','企业内部');
+ click('#save');await wait(()=>d.getElementById('save-state').textContent==='已保存到本机','save');
+ let projects=await api('/projects');const saved=projects.find(p=>p.project.name==='DOM 集成验收项目');assert.ok(saved);assert.equal(saved.project.clips.length,2);assert.equal(saved.project.title,'真实字幕预览');
+ click('#preview');await wait(async()=>{const jobs=await api('/jobs');const j=jobs.find(j=>j.kind==='preview');if(j?.status==='failed')throw Error(j.error);return j?.status==='done';},'preview',500);
+ await wait(()=>d.getElementById('preview-kind').textContent==='合成预览','preview UI');
+ click('#export');await wait(async()=>{const j=(await api('/jobs')).find(j=>j.kind==='export');if(j?.status==='failed')throw Error(j.error);return j?.status==='done';},'export',500);
+ await wait(()=>d.querySelector('#dialog-body a[download]'),'download link');
+ click('#close-dialog');click('[data-tab="ai"]');click('#text-edit');assert.ok(d.querySelector('[data-line]'));click('#clear-lines');click('[data-line]');click('#apply-lines');
+ await wait(()=>d.getElementById('project-name').value.includes('文稿剪辑'),'text edit project');
+ click('#chapters');assert.ok(d.querySelector('[data-chapter]'));click('[data-chapter]');await wait(()=>d.getElementById('project-name').value.includes('第 1 节'),'microcourse');
+ set('sensitive-words','验收,目标');click('#scan-sensitive');assert.match(d.getElementById('dialog-title').textContent,/词表/);click('#close-dialog');
+ click('#show-help');assert.match(d.getElementById('dialog-body').textContent,/PPTX/);
+ assert.equal(errors.length,0,errors.join('\n'));
+ console.log('PASS DOM: load/imported assets, tabs, trim, speed, subtitle retiming, undo/redo, split/reorder/duplicate/delete, music/PIP, draft persistence, real preview/export, text editing, microcourse, sensitive words, help');
+}finally{dom?.window.close();proc.kill();}
+
+const rows=core.parseSubtitles('1\n00:00:01,000 --> 00:00:03,000\n你好\n');assert.deepEqual(rows,[{start:1,end:3,text:'你好'}]);
+const a={id:'a'.repeat(24),duration:10,transcript:rows},clip=core.makeClip(a,0,10);const out=core.retimeCaptions([clip],[{...clip,start:2,speed:2}],rows);assert.deepEqual(out,[{start:0,end:.5,text:'你好'}]);
+assert.equal(core.parseSubtitles(core.srt(rows))[0].text,'你好');
+assert.deepEqual(core.keepOutsideSilence(10,[{start:3,end:5}]),[{start:0,end:3.15},{start:4.85,end:10}]);
+console.log('PASS pure timeline: SRT parsing/export, trim-speed mapping, retained audio intervals');

@@ -1,0 +1,8 @@
+# Install in the project virtual environment, alongside root requirements.txt.
+av==16.1.0
+imageio-ffmpeg==0.6.0
+faster-whisper==1.2.1
+
+pypdf==5.9.0
+rapidocr-onnxruntime==1.4.4
+# Existing opencv-python-headless satisfies OCR; avoid installing a second cv2 wheel in a running environment.

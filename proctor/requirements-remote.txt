@@ -1,0 +1,2 @@
+websockets==15.0.1
+# Runtime also needs FastAPI and uvicorn from the root requirements.txt.

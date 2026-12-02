@@ -1,0 +1,10 @@
+.venv*
+.git
+.env
+.admin-password.txt
+data
+tests
+dist
+.tools
+__pycache__
+.pytest_cache

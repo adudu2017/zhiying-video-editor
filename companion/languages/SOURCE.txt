@@ -1,0 +1,3 @@
+ChineseSimplified.isl: official Inno Setup source (6.5.0+)
+https://github.com/jrsoftware/issrc/blob/main/Files/Languages/ChineseSimplified.isl
+Upstream license: https://github.com/jrsoftware/issrc/blob/main/license.txt

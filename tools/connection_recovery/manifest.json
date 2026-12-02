@@ -1,0 +1,44 @@
+{
+  "id": "connection-recovery-20261127",
+  "base": [
+    "1.1.0",
+    "1.1.1",
+    "1.1.2"
+  ],
+  "version": "1.1.x-connection-recovery",
+  "launcher_sha256": [
+    "3b624a3265d9b0b9a34643e5cdfb9b32102f87c884edb17a0394a89df2382638",
+    "303aee081fa01c36ad1aefc86c594c325ac1fedc847d68eff6193ea94d2d049f"
+  ],
+  "files": [
+    {
+      "path": "companion/launch.py",
+      "modes": [
+        "Client"
+      ],
+      "sha256": "303aee081fa01c36ad1aefc86c594c325ac1fedc847d68eff6193ea94d2d049f",
+      "before": [
+        "3b624a3265d9b0b9a34643e5cdfb9b32102f87c884edb17a0394a89df2382638"
+      ],
+      "allow_missing": false
+    },
+    {
+      "path": "companion/process_guard.py",
+      "modes": [
+        "Client"
+      ],
+      "sha256": "52c2a2094513dd8910c33804da07063e5020f456690d5b4b577bb2f6a03cde94",
+      "before": [],
+      "allow_missing": true
+    },
+    {
+      "path": "companion/windows_transport.py",
+      "modes": [
+        "Client"
+      ],
+      "sha256": "7406159d858c2fd33d2fd39b273e70c7755608c163375a5c01339ace401edf91",
+      "before": [],
+      "allow_missing": true
+    }
+  ]
+}

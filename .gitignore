@@ -1,0 +1,36 @@
+.venv/
+.venv312/
+.admin-password.txt
+.tools/
+dist/
+.env
+data/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.tar.gz
+*.zip
+node_modules/
+
+# Generated releases, local work files and downloaded dependencies
+/output/
+/tmp/
+/editor/web-dist/
+/tools/browser-export-bench/pydeps/
+*.tsbuildinfo
+*.log
+*.db
+*.sqlite3
+*.exe
+*.dll
+*.pyd
+*.onnx
+*.pt
+*.pth
+*.safetensors
+
+# Local credentials; keep the documented template
+.env.*
+!.env.example
+*.pem
+*.key

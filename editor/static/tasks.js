@@ -1,0 +1,23 @@
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let token='',page=1,pages=1,status='all',query='',sequence=0,timer;
+const safe=fn=>async(...args)=>{try{await fn(...args);}catch(e){toast(e.message);}};
+function toast(s){$('toast').textContent=s;$('toast').hidden=false;setTimeout(()=>$('toast').hidden=true,5000);}
+async function api(path,{method='GET',body}={}){const r=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json','X-Editor-Token':token},body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok){const d=await r.json();throw Error(typeof d.detail==='string'?d.detail:'操作失败，请重试');}return r.json();}
+function dialog(title,html){$('dialog-title').textContent=title;$('dialog-body').innerHTML=html;if(!$('dialog').open)$('dialog').showModal();}
+$('close-dialog').onclick=()=>$('dialog').close();
+$('output-search').oninput=()=>{clearTimeout(timer);timer=setTimeout(safe(async()=>{query=$('output-search').value.trim();page=1;await load();}),250);};
+$('refresh-outputs').onclick=safe(load);$('prev-page').onclick=safe(async()=>{page=Math.max(1,page-1);await load();});$('next-page').onclick=safe(async()=>{page=Math.min(pages,page+1);await load();});
+function pagination(total){$('output-count').textContent=`共 ${total} 条`;$('page-label').textContent=`${page} / ${pages}`;$('prev-page').disabled=page<=1;$('next-page').disabled=page>=pages;}
+const kinds={export:'视频导出',audio_export:'音频导出',asr:'字幕识别',pptx:'课件导入',demo:'示例素材',tts:'语音合成',preview:'合成预览',semantic:'语义拆课',silence:'静音检测',translate:'字幕翻译',card:'图片生成',redact:'脱敏分析'};
+let signature='',pollTimer;
+async function load(){
+ const seq=++sequence;const data=await api('/tasks?'+new URLSearchParams({q:query,status,page}));if(seq!==sequence)return;pages=data.pages;page=data.page;pagination(data.total);
+ const next=JSON.stringify(data.items);if(next===signature)return;signature=next;
+ $('published').innerHTML=data.items.map(j=>`<article class="panel task-card" id="task-${j.id}"><header><span class="task-icon">${['export','audio_export'].includes(j.kind)?'↗':'◷'}</span><span class="pill">${({queued:'排队中',running:'处理中',done:'已完成',failed:'失败',cancelled:'已取消'})[j.status]}</span></header><h2>${esc(j.label||kinds[j.kind]||j.kind)}</h2><p class="note">${esc(kinds[j.kind]||j.kind)} · ${new Date(j.created*1000).toLocaleString()}</p><progress value="${j.progress||0}" max="100" aria-label="任务进度"></progress><p class="note">${esc(j.stage)}</p>${j.failure?`<p class="error">原因：${esc(j.failure.reason)}</p><p class="note">处理建议：${esc(j.failure.action)}</p><p class="note">任务编号：${esc(j.id)}</p>`:j.error?`<p class="error">${esc(j.error)}</p>`:''}${j.kind==='asr'&&j.status==='done'?`<p class="note">识别成功，共 ${j.result?.subtitles?.length||0} 条源字幕。返回剪辑后应用结果，再校对文字和时间；现有字幕不会自动覆盖。</p>`:''}<div class="output-actions">${['queued','running'].includes(j.status)?`<button data-cancel="${j.id}">取消任务</button>`:''}${j.result?.url?`<a class="button" href="${esc(j.result.url)}" download>下载成品</a><a class="button primary" href="/library">查看成品库</a>`:''}${j.kind==='asr'&&j.status==='done'?'<a class="button" href="/">返回剪辑校对字幕</a>':''}${j.kind==='asr'&&j.asset&&['failed','cancelled'].includes(j.status)?`<button data-retry="${j.id}">重新识别</button>`:''}</div></article>`).join('')||'<div class="empty-small">暂无匹配的任务</div>';
+ $('published').querySelectorAll('[data-cancel]').forEach(b=>b.onclick=safe(async()=>{b.disabled=true;try{await api('/jobs/'+b.dataset.cancel+'/cancel',{method:'POST'});await load();}finally{b.disabled=false;}}));
+ $('published').querySelectorAll('[data-retry]').forEach(b=>b.onclick=safe(async()=>{b.disabled=true;try{const j=data.items.find(j=>j.id===b.dataset.retry);const retry=await api('/jobs',{method:'POST',body:{kind:'asr',asset:j.asset}});try{const tracked=JSON.parse(localStorage.getItem('zhiying-mvp-jobs')||'{}');tracked[retry.id]={kind:'asr',asset:j.asset,label:j.label};localStorage.setItem('zhiying-mvp-jobs',JSON.stringify(tracked));}catch{}await load();toast('已提交识别任务');}finally{b.disabled=false;}}));
+}
+document.querySelectorAll('[data-status]').forEach(b=>b.onclick=safe(async()=>{status=b.dataset.status;page=1;document.querySelectorAll('[data-status]').forEach(t=>t.setAttribute('aria-pressed',t===b));await load();}));
+async function loop(){try{if(!document.hidden)await load();}catch(e){$('output-count').textContent='刷新失败，可手动重试';}finally{pollTimer=setTimeout(loop,2500);}}
+async function init(){token=(await api('/config')).token;await load();pollTimer=setTimeout(loop,2500);}init().catch(e=>toast(e.message));

@@ -1,0 +1,3 @@
+opencv-python-headless==4.11.0.86
+webrtcvad-wheels==2.0.14
+# Also install the repository root requirements.txt.

@@ -1,0 +1,49 @@
+[project]
+name = "zhiying-video-editor"
+version = "0.1.0"
+description = "Zhiying video editor backend and local AI processing"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi==0.115.12",
+    "uvicorn==0.34.3",
+    "httpx==0.28.1",
+    "pydantic>=2.10,<3",
+    "av>=16.1,<17",
+    "imageio-ffmpeg==0.6.0",
+    "pypdf>=5.9,<6",
+    "rapidocr-onnxruntime==1.4.4",
+    "numpy>=1.26.4,<3",
+    "Pillow>=10.4,<12",
+    "onnxruntime>=1.20,<2",
+    "tokenizers>=0.21,<1",
+    "opencv-python==4.11.0.86",
+    "opencc-python-reimplemented (==0.1.7)",
+    "sherpa-onnx (==2.0.3)",
+]
+
+[tool.poetry]
+package-mode = false
+requires-poetry = ">=2.2,<3"
+
+[tool.poetry.group.dev]
+optional = true
+
+[tool.poetry.group.dev.dependencies]
+pytest = "8.3.5"
+python-pptx = "1.0.2"
+
+# Optional compatibility engine; the default SenseVoice runtime needs no Torch or CTranslate2.
+[tool.poetry.group.whisper]
+optional = true
+
+[tool.poetry.group.whisper.dependencies]
+faster-whisper = "1.2.1"
+ctranslate2 = ">=4.5,<5"
+
+# Cloud SDKs are resolved into the lock, but NOT installed by default.
+[tool.poetry.group.cloud]
+optional = true
+
+[tool.poetry.group.cloud.dependencies]
+cos-python-sdk-v5 = ">=1.9.38,<2"
+tencentcloud-sdk-python-asr = ">=3.1,<4"

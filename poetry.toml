@@ -1,0 +1,3 @@
+[virtualenvs]
+# Keep Poetry separate from the existing .venv and .venv312 environments.
+in-project = false

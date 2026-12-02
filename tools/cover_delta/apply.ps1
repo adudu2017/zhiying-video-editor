@@ -1,0 +1,125 @@
+param(
+    [Parameter(Mandatory=$true)][ValidateSet('Portal','Client')][string]$Mode,
+    [string]$TargetRoot,
+    [string]$RollbackBackup,
+    [switch]$CheckOnly
+)
+$ErrorActionPreference='Stop'
+function SafePath([string]$Root,[string]$Relative){
+    if([IO.Path]::IsPathRooted($Relative) -or $Relative -match '(^|[\\/])\.\.([\\/]|$)'){throw 'Invalid relative path'}
+    $base=[IO.Path]::GetFullPath($Root).TrimEnd([char]92,[char]47)
+    $full=[IO.Path]::GetFullPath((Join-Path $base $Relative))
+    if(-not $full.StartsWith($base+[char]92,[StringComparison]::OrdinalIgnoreCase)){throw 'Path escapes root'}
+    $cursor=$full
+    while($cursor -and $cursor.Length -ge $base.Length){
+        if(Test-Path -LiteralPath $cursor){if((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw ('Reparse point not supported: '+$cursor)}}
+        $cursor=Split-Path $cursor -Parent
+    }
+    return $full
+}
+function Digest([string]$Path){
+    $stream=[IO.File]::OpenRead($Path);$algorithm=[Security.Cryptography.SHA256]::Create()
+    try{return ([BitConverter]::ToString($algorithm.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}
+    finally{$stream.Dispose();$algorithm.Dispose()}
+}
+$manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+if(-not $TargetRoot){
+    if($Mode -eq 'Portal'){throw 'Provide -TargetRoot with the portal directory'}
+    $TargetRoot=Get-ItemPropertyValue -Path 'HKCU:\Software\Zhiying\Companion' -Name InstallDir -ErrorAction SilentlyContinue
+    if(-not $TargetRoot){$TargetRoot=Join-Path $env:LOCALAPPDATA 'ZhiyingCompanion/application'}
+}
+$target=[IO.Path]::GetFullPath($TargetRoot).TrimEnd([char]92,[char]47)
+$entries=@($manifest.files | Where-Object {$_.modes -contains $Mode})
+if($Mode -eq 'Portal'){
+    $config=Get-Content -LiteralPath (SafePath $target 'deploy.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if(-not(Test-Path -LiteralPath (SafePath $target 'deployment/common.ps1'))){throw 'Not a packaged portal'}
+    $port=[int]$config.port
+}else{
+    $port=17877
+    $python=SafePath $target 'runtime/python.exe'
+    $launcher=SafePath $target 'companion/launch.py'
+    if(-not(Test-Path -LiteralPath $python) -or (Digest $launcher) -ne $manifest.launcher_sha256){throw 'Expected an existing 1.1.0 or 1.1.1 client installation'}
+}
+# Validate the entire payload and baseline before stopping anything or writing.
+foreach($entry in $entries){
+    if((Digest (SafePath (Join-Path $PSScriptRoot 'payload') $entry.path)) -ne $entry.sha256){throw ('Patch checksum failed: '+$entry.path)}
+    $dest=SafePath $target $entry.path
+    if(-not $RollbackBackup){
+        if(Test-Path -LiteralPath $dest){$current=Digest $dest;if($current -ne $entry.before -and $current -ne $entry.sha256){throw ('Unsupported version or locally modified file: '+$entry.path)}}
+        elseif($entry.before){throw ('Original file missing: '+$entry.path)}
+    }
+}
+$record=$null
+if($RollbackBackup){
+    $backup=[IO.Path]::GetFullPath($RollbackBackup)
+    $backupRoot=SafePath $target '.cover-patch-backups'
+    if(-not $backup.StartsWith($backupRoot+[char]92,[StringComparison]::OrdinalIgnoreCase)){throw 'Backup must belong to this installation'}
+    $record=Get-Content -LiteralPath (SafePath $backup 'rollback.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if($record.target -ne $target -or $record.mode -ne $Mode -or $record.patch -ne $manifest.id -or $record.files.Count -ne $entries.Count){throw 'Backup does not match this patch and target'}
+    foreach($entry in $record.files){
+        $allowed=$entries | Where-Object path -eq $entry.path
+        if(-not $allowed -or $entry.after -ne $allowed.sha256 -or ($entry.before -and $entry.before -notin @($allowed.before,$allowed.sha256))){throw 'Invalid rollback entry'}
+        $dest=SafePath $target $entry.path
+        if(Test-Path -LiteralPath $dest){if((Digest $dest) -notin @($entry.after,$entry.before)){throw ('File changed after patch: '+$entry.path)}}
+        if($entry.existed){if((Digest (SafePath (Join-Path $backup 'files') $entry.path)) -ne $entry.before){throw 'Backup checksum failed'}}
+    }
+}
+if($CheckOnly){Write-Output 'CHECK_PASSED: compatible files and valid payload. Nothing was changed.';exit 0}
+$listener=Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+if($listener){
+    if($Mode -eq 'Portal'){throw 'Stop this portal with stop.ps1 before applying or rolling back. No files changed.'}
+    foreach($owner in @($listener.OwningProcess | Select-Object -Unique)){
+        $process=Get-CimInstance Win32_Process -Filter "ProcessId=$owner"
+        if(-not $process.ExecutablePath -or -not $process.ExecutablePath.StartsWith($target+[char]92,[StringComparison]::OrdinalIgnoreCase)){
+            throw 'Another client installation is running on 17877. Exit that instance or select its installation directory. No files changed.'
+        }
+    }
+    & $python $launcher --stop-if-idle
+    if($LASTEXITCODE -ne 0 -or (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)){throw 'Client has active tasks or cannot stop. Nothing was changed.'}
+}
+if($record){
+    foreach($entry in $record.files){
+        $dest=SafePath $target $entry.path
+        if($entry.existed){Copy-Item -LiteralPath (SafePath (Join-Path $backup 'files') $entry.path) -Destination $dest -Force}
+        elseif(Test-Path -LiteralPath $dest){Remove-Item -LiteralPath $dest}
+    }
+    Write-Output 'ROLLBACK_COMPLETE. Data and installation settings are unchanged.'
+}else{
+    $backup=SafePath $target ('.cover-patch-backups/'+$manifest.id+'-'+[guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $backup -Force | Out-Null
+    $saved=@()
+    foreach($entry in $entries){
+        $dest=SafePath $target $entry.path;$existed=Test-Path -LiteralPath $dest;$before=$null
+        if($existed){
+            $before=Digest $dest;$original=SafePath (Join-Path $backup 'files') $entry.path
+            New-Item -ItemType Directory -Force -Path (Split-Path $original -Parent) | Out-Null
+            Copy-Item -LiteralPath $dest -Destination $original
+        }
+        $saved+=@{path=$entry.path;existed=$existed;before=$before;after=$entry.sha256}
+    }
+    @{target=$target;mode=$Mode;patch=$manifest.id;files=$saved} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $backup 'rollback.json') -Encoding UTF8
+    try {
+        foreach($entry in $entries){
+            $dest=SafePath $target $entry.path
+            New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
+            Copy-Item -LiteralPath (SafePath (Join-Path $PSScriptRoot 'payload') $entry.path) -Destination $dest -Force
+            if((Digest $dest) -ne $entry.sha256){throw ('Written checksum failed: '+$entry.path)}
+        }
+    }catch{
+        # Restore all original files after a partial write; never delete data.
+        foreach($entry in $saved){
+            $dest=SafePath $target $entry.path
+            if($entry.existed){Copy-Item -LiteralPath (SafePath (Join-Path $backup 'files') $entry.path) -Destination $dest -Force}
+            elseif(Test-Path -LiteralPath $dest){Remove-Item -LiteralPath $dest}
+        }
+        throw
+    }
+    Write-Output ('PATCH_COMPLETE. Backup: '+$backup)
+}
+if($Mode -eq 'Client'){
+    # The launcher starts its worker hidden and preserves the selected workspace.
+    & $python $launcher --background
+    if($LASTEXITCODE -ne 0){throw 'Files updated, but client restart failed. Start it manually; the backup is retained.'}
+    $health=Invoke-RestMethod 'http://127.0.0.1:17877/agent/health'
+    Write-Output ('Client ready: '+$health.version)
+}else{Write-Output 'Run start-packaged.ps1 in the portal directory, then refresh the web page.'}

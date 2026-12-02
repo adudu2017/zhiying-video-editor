@@ -1,0 +1,33 @@
+{
+  "name": "zhiying-video-platform-preview",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "mock": "node mock/server.mjs",
+    "check:mock": "node mock/check.mjs",
+    "check:editor": "npm run build:editor && node editor/check-react.mjs",
+    "dev:editor": "vite --config editor/frontend/vite.config.ts",
+    "typecheck:editor": "tsc -p editor/frontend/tsconfig.json",
+    "build:editor": "tsc -p editor/frontend/tsconfig.json && vite build --config editor/frontend/vite.config.ts",
+    "check:editor:react": "node editor/check-react.mjs",
+    "check:editor:legacy": "node editor/check-mvp.mjs",
+    "format:editor": "prettier --write \"editor/frontend/**/*.{ts,tsx,less,json,html}\""
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.8",
+    "@types/react": "^19.3.1",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "jsdom": "^29.1.1",
+    "less": "^4.9.1",
+    "prettier": "^3.10.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}
